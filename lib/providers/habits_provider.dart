@@ -24,6 +24,16 @@ final todayCompletedCountProvider = Provider<int>((ref) {
 
 class HabitsNotifier extends StateNotifier<List<Habit>> {
   HabitsNotifier() : super([]) {
+    NotificationService.onHabitDone = (habitId) async {
+      final habit = _box.get(habitId);
+      if (habit != null && !habit.isCompletedToday) {
+        habit.toggleCompletion(DateTime.now());
+        await habit.save();
+        await _syncReminder(habit);
+        _load();
+        WidgetSyncBus.notify(WidgetSyncSection.habits);
+      }
+    };
     _load();
   }
 
@@ -63,6 +73,7 @@ class HabitsNotifier extends StateNotifier<List<Habit>> {
 
     habit.toggleCompletion(DateTime.now());
     await habit.save();
+    await _syncReminder(habit);
     _load();
     WidgetSyncBus.notify(WidgetSyncSection.habits);
   }
@@ -73,6 +84,7 @@ class HabitsNotifier extends StateNotifier<List<Habit>> {
 
     habit.toggleCompletion(date);
     await habit.save();
+    await _syncReminder(habit);
     _load();
     WidgetSyncBus.notify(WidgetSyncSection.habits);
   }
@@ -80,7 +92,7 @@ class HabitsNotifier extends StateNotifier<List<Habit>> {
   Future<void> _syncReminder(Habit habit) async {
     final notifId = _notificationId(habit.id);
     await NotificationService.instance.cancelWithPayload('habit:${habit.id}');
-    await NotificationService.instance.cancel(habit.id.hashCode);
+    await NotificationService.instance.cancel(notifId);
 
     if (habit.reminderHour != null &&
         habit.reminderMinute != null &&
@@ -92,6 +104,7 @@ class HabitsNotifier extends StateNotifier<List<Habit>> {
         hour: habit.reminderHour!,
         minute: habit.reminderMinute!,
         payload: 'habit:${habit.id}',
+        startTomorrow: habit.isCompletedToday,
       );
     } else {
       await NotificationService.instance.cancel(notifId);
@@ -111,5 +124,11 @@ class HabitsNotifier extends StateNotifier<List<Habit>> {
       hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
     }
     return hash;
+  }
+
+  @override
+  void dispose() {
+    NotificationService.onHabitDone = null;
+    super.dispose();
   }
 }

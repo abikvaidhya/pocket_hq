@@ -61,7 +61,7 @@ class ShoppingCartWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val views = RemoteViews(context.packageName, R.layout.shopping_cart_widget)
-            views.setTextViewText(R.id.section_title, "Cart")
+            views.setTextViewText(R.id.section_title, "Pocket - Carts")
             views.setOnClickPendingIntent(
                 R.id.widget_root,
                 pendingBroadcast(context, ACTION_OPEN_APP)

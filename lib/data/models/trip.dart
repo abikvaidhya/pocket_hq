@@ -50,6 +50,12 @@ class Trip extends HiveObject {
   @HiveField(8)
   late bool isActive;
 
+  @HiveField(9)
+  late bool isPaused;
+
+  @HiveField(10)
+  late List<DateTime> pauseTimestamps;
+
   Trip({
     String? id,
     this.title = 'Trip',
@@ -60,15 +66,33 @@ class Trip extends HiveObject {
     this.endAddress,
     List<TripPoint>? route,
     this.isActive = false,
+    this.isPaused = false,
+    List<DateTime>? pauseTimestamps,
   }) {
     this.id = id ?? const Uuid().v4();
     this.startedAt = startedAt ?? DateTime.now();
     this.route = route ?? [];
+    this.pauseTimestamps = pauseTimestamps ?? [];
   }
 
   Duration get duration {
     final end = endedAt ?? DateTime.now();
     return end.difference(startedAt);
+  }
+
+  Duration get activeDuration {
+    // Subtract paused durations from total duration
+    Duration pausedTotal = Duration.zero;
+    for (int i = 0; i < pauseTimestamps.length; i += 2) {
+      final pauseTime = pauseTimestamps[i];
+      final resumeTime = (i + 1 < pauseTimestamps.length)
+          ? pauseTimestamps[i + 1]
+          : (endedAt ?? DateTime.now());
+      pausedTotal += resumeTime.difference(pauseTime);
+    }
+    final total = duration;
+    final active = total - pausedTotal;
+    return active.isNegative ? Duration.zero : active;
   }
 
   String get formattedDistance {
@@ -79,7 +103,7 @@ class Trip extends HiveObject {
   }
 
   String get formattedDuration {
-    final d = duration;
+    final d = activeDuration;
     final h = d.inHours;
     final m = d.inMinutes.remainder(60);
     final s = d.inSeconds.remainder(60);

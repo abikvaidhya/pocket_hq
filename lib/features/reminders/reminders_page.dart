@@ -1,15 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:intl/intl.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../data/models/reminder.dart';
 import '../../providers/reminders_provider.dart';
-import '../../services/reminder_parser.dart';
 
 class RemindersPage extends ConsumerStatefulWidget {
   const RemindersPage({super.key});
@@ -19,251 +14,105 @@ class RemindersPage extends ConsumerStatefulWidget {
 }
 
 class _RemindersPageState extends ConsumerState<RemindersPage> {
-  final stt.SpeechToText _speech = stt.SpeechToText();
-  bool _speechReady = false;
-  bool _listening = false;
-  String _liveText = '';
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    _initSpeech();
-  }
+  Future<void> _showTypeSheet() async {
+    var labelText = '';
+    Duration duration = const Duration(minutes: 15);
 
-  @override
-  void dispose() {
-    unawaited(_speech.cancel());
-    super.dispose();
-  }
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModal) {
+            final bottom = MediaQuery.of(ctx).viewInsets.bottom;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Quick Reminder',
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    textCapitalization: TextCapitalization.sentences,
+                    onChanged: (value) => labelText = value,
+                    decoration: const InputDecoration(
+                      labelText: 'Label (optional)',
+                      hintText: 'Turn off stove',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Remind in', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final d in const [
+                        Duration(minutes: 5),
+                        Duration(minutes: 10),
+                        Duration(minutes: 15),
+                        Duration(minutes: 30),
+                        Duration(hours: 1),
+                        Duration(hours: 2),
+                        Duration(hours: 4),
+                        Duration(hours: 6),
+                        Duration(hours: 8),
+                        Duration(hours: 10),
+                      ])
+                        ChoiceChip(
+                          label: Text(_durLabel(d)),
+                          selected: duration == d,
+                          onSelected: (_) => setModal(() => duration = d),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Set reminder'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
 
-  Future<void> _initSpeech() async {
+    if (ok != true) return;
+
+    final label = labelText.trim().isEmpty ? 'Reminder' : labelText.trim();
+    final when = DateTime.now().add(duration);
     try {
-      final ok = await _speech.initialize(
-        onError: (e) {
-          if (mounted) {
-            setState(() {
-              _listening = false;
-              _error = e.errorMsg;
-            });
-          }
-        },
-        onStatus: (s) {
-          if (s == 'done' || s == 'notListening') {
-            if (mounted) setState(() => _listening = false);
-          }
-        },
-      );
-      if (mounted) setState(() => _speechReady = ok);
-    } catch (_) {
-      if (mounted) setState(() => _speechReady = false);
-    }
-  }
-
-  Future<void> _startListen() async {
-    setState(() {
-      _error = null;
-      _liveText = '';
-      _listening = true;
-    });
-    HapticFeedback.mediumImpact();
-    if (!_speechReady) {
-      await _initSpeech();
-      if (!mounted) return;
-      if (!_speechReady) {
-        setState(() {
-          _listening = false;
-          _error = 'Microphone or speech not available.';
-        });
-        return;
-      }
-    }
-    try {
-      await _speech.listen(
-        onResult: (r) {
-          if (mounted) setState(() => _liveText = r.recognizedWords);
-        },
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 3),
-        partialResults: true,
-        cancelOnError: true,
-        listenMode: stt.ListenMode.confirmation,
-      );
+      await ref.read(remindersProvider.notifier).addManual(
+            label: label,
+            triggerAt: when,
+            kind: 'timer',
+          );
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _listening = false;
-          _error = 'Could not start speech recognition: $e';
-        });
-      }
-    }
-  }
-
-  Future<void> _stopListenAndSave() async {
-    HapticFeedback.lightImpact();
-    await _speech.stop();
-    if (!mounted) return;
-    setState(() => _listening = false);
-    final text = _liveText.trim();
-    if (text.isEmpty) {
-      setState(() => _error = 'No speech heard. Try again or type it.');
+      if (!mounted) return;
+      setState(() => _error = 'Could not save reminder: $e');
       return;
     }
-    await _commitText(text);
-  }
-
-  Future<void> _commitText(String text) async {
-    try {
-      final reminder =
-          await ref.read(remindersProvider.notifier).addFromText(text);
-      if (!mounted) return;
-      setState(() {
-        _liveText = '';
-        _error = null;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${reminder.kindLabel}: "${reminder.label}" · ${_fmt(reminder.triggerAt)}',
-          ),
-        ),
-      );
-    } on ReminderParseException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Could not save: $e');
-    }
-  }
-
-  Future<void> _showTypeSheet() async {
-    final labelCtrl = TextEditingController();
-    final phraseCtrl = TextEditingController();
-    Duration duration = const Duration(minutes: 15);
-    var mode = _TypeMode.quick;
-
-    try {
-      final ok = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (ctx) {
-          return StatefulBuilder(
-            builder: (ctx, setModal) {
-              final bottom = MediaQuery.of(ctx).viewInsets.bottom;
-              return Padding(
-                padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottom),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Add reminder',
-                      style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    const SizedBox(height: 12),
-                    SegmentedButton<_TypeMode>(
-                      segments: const [
-                        ButtonSegment(
-                          value: _TypeMode.quick,
-                          label: Text('Quick timer'),
-                          icon: Icon(Iconsax.timer_1, size: 16),
-                        ),
-                        ButtonSegment(
-                          value: _TypeMode.phrase,
-                          label: Text('Phrase'),
-                          icon: Icon(Iconsax.text, size: 16),
-                        ),
-                      ],
-                      selected: {mode},
-                      onSelectionChanged: (s) => setModal(() => mode = s.first),
-                    ),
-                    const SizedBox(height: 16),
-                    if (mode == _TypeMode.quick) ...[
-                      TextField(
-                        controller: labelCtrl,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: const InputDecoration(
-                          labelText: 'Label (optional)',
-                          hintText: 'Turn off stove',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text('Remind in',
-                          style: Theme.of(ctx).textTheme.labelLarge),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final d in const [
-                            Duration(minutes: 5),
-                            Duration(minutes: 10),
-                            Duration(minutes: 15),
-                            Duration(minutes: 30),
-                            Duration(hours: 1),
-                            Duration(hours: 2),
-                          ])
-                            ChoiceChip(
-                              label: Text(_durLabel(d)),
-                              selected: duration == d,
-                              onSelected: (_) => setModal(() => duration = d),
-                            ),
-                        ],
-                      ),
-                    ] else ...[
-                      TextField(
-                        controller: phraseCtrl,
-                        maxLines: 3,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: const InputDecoration(
-                          labelText: 'Say it in text',
-                          hintText: 'Remind me to call mom tomorrow at 6 PM',
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Set'),
-                    ),
-                  ],
-                ),
-              );
-            },
-          );
-        },
-      );
-
-      if (ok != true) return;
-
-      if (mode == _TypeMode.quick) {
-        final label =
-            labelCtrl.text.trim().isEmpty ? 'Reminder' : labelCtrl.text.trim();
-        final when = DateTime.now().add(duration);
-        await ref.read(remindersProvider.notifier).addManual(
-              label: label,
-              triggerAt: when,
-              kind: 'timer',
-            );
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Timer: "$label" · ${_fmt(when)}')),
-        );
-      } else {
-        final phrase = phraseCtrl.text.trim();
-        if (phrase.isEmpty) return;
-        await _commitText(phrase);
-      }
-    } finally {
-      labelCtrl.dispose();
-      phraseCtrl.dispose();
-    }
+    if (!mounted) return;
+    setState(() => _error = null);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Quick Reminder: "$label" · ${_fmt(when)}')),
+    );
   }
 
   static String _durLabel(Duration d) {
     if (d.inHours >= 1 && d.inMinutes % 60 == 0) return '${d.inHours}h';
+    if (d.inHours >= 1) return '${d.inHours}h ${d.inMinutes % 60}m';
     return '${d.inMinutes}m';
   }
 
@@ -281,87 +130,84 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final reminders = ref.watch(remindersProvider);
-    final active = reminders.where((r) => !r.completed).toList()
+    final now = DateTime.now();
+    final active = reminders
+        .where((r) => !r.completed && r.triggerAt.isAfter(now))
+        .toList()
       ..sort((a, b) => a.triggerAt.compareTo(b.triggerAt));
-    final done = reminders.where((r) => r.completed).toList()
+    final done = reminders
+        .where((r) => r.completed || !r.triggerAt.isAfter(now))
+        .toList()
       ..sort((a, b) => b.triggerAt.compareTo(a.triggerAt));
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Quick reminders'),
+        title: const Text('Reminders'),
+        actions: [
+          PopupMenuButton<_ReminderAction>(
+            tooltip: 'Reminder options',
+            onSelected: (action) {
+              if (action == _ReminderAction.clearCompleted) {
+                ref.read(remindersProvider.notifier).clearCompleted();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _ReminderAction.clearCompleted,
+                enabled: done.isNotEmpty,
+                child: const Text('Clear'),
+              ),
+            ],
+          ),
+        ],
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Text(
-                      _listening
-                          ? 'Listening… release to set'
-                          : 'Hold to speak a reminder',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'e.g. "remind me to turn off the stove in 10 minutes"',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_liveText.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _liveText,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.error,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: _showTypeSheet,
-                      icon: const Icon(Iconsax.keyboard, size: 18),
-                      label: const Text('Type instead'),
-                    ),
-                  ],
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
                 ),
               ),
             ),
-          ),
           Expanded(
             child: active.isEmpty && done.isEmpty
                 ? Center(
-                    child: Text(
-                      'No reminders yet.\nHold the mic or type one.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Iconsax.notification,
+                            size: 64,
+                            color: theme.colorScheme.primary.withValues(alpha: 0.4),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'No reminders yet',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Tap the button below to add quick reminders.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   )
                 : ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                     children: [
                       if (active.isNotEmpty) ...[
                         Text(
@@ -398,7 +244,7 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        ...done.take(10).map(
+                        ...done.map(
                               (r) => _ReminderTile(
                                 reminder: r,
                                 timeLabel: _fmt(r.triggerAt),
@@ -415,30 +261,16 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
           ),
         ],
       ),
-      floatingActionButton: GestureDetector(
-        onLongPressStart: (_) => _startListen(),
-        onLongPressEnd: (_) => _stopListenAndSave(),
-        onLongPressCancel: () async {
-          await _speech.cancel();
-          if (!mounted) return;
-          setState(() {
-            _listening = false;
-            _liveText = '';
-          });
-        },
-        child: FloatingActionButton.extended(
-          tooltip: 'Hold to speak a reminder',
-          onPressed: _showTypeSheet,
-          icon: Icon(_listening ? Iconsax.microphone_2 : Iconsax.microphone),
-          label: Text(_listening ? 'Listening…' : 'Hold to speak'),
-          backgroundColor: _listening ? theme.colorScheme.error : null,
-        ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _showTypeSheet,
+        icon: const Icon(Iconsax.add),
+        label: const Text('Add reminder'),
       ),
     );
   }
 }
 
-enum _TypeMode { quick, phrase }
+enum _ReminderAction { clearCompleted }
 
 class _ReminderTile extends StatelessWidget {
   final Reminder reminder;

@@ -27,6 +27,14 @@ class TripsPage extends ConsumerWidget {
             _ActiveTripBanner(
               trip: state.activeTrip!,
               onOpen: () => _openDetail(context, state.activeTrip!),
+              onPauseResume: () {
+                if (state.activeTrip!.isPaused) {
+                  ref.read(tripsProvider.notifier).resumeTrip();
+                } else {
+                  ref.read(tripsProvider.notifier).pauseTrip();
+                }
+              },
+              onStop: () => ref.read(tripsProvider.notifier).stopTrip(),
             ),
           Expanded(
             child: trips.isEmpty
@@ -59,14 +67,39 @@ class TripsPage extends ConsumerWidget {
         ],
       ),
       floatingActionButton: state.tracking
-          ? FloatingActionButton.extended(
-              onPressed: state.loading
-                  ? null
-                  : () => ref.read(tripsProvider.notifier).stopTrip(),
-              icon: const Icon(Icons.stop),
-              label: const Text('Stop trip'),
-              backgroundColor: theme.colorScheme.error,
-              foregroundColor: theme.colorScheme.onError,
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.extended(
+                  heroTag: 'pause_resume_fab',
+                  onPressed: state.loading
+                      ? null
+                      : () {
+                          if (state.activeTrip?.isPaused == true) {
+                            ref.read(tripsProvider.notifier).resumeTrip();
+                          } else {
+                            ref.read(tripsProvider.notifier).pauseTrip();
+                          }
+                        },
+                  icon: Icon(state.activeTrip?.isPaused == true
+                      ? Icons.play_arrow
+                      : Icons.pause),
+                  label: Text(state.activeTrip?.isPaused == true
+                      ? 'Resume'
+                      : 'Pause'),
+                ),
+                const SizedBox(width: 12),
+                FloatingActionButton.extended(
+                  heroTag: 'stop_fab',
+                  onPressed: state.loading
+                      ? null
+                      : () => ref.read(tripsProvider.notifier).stopTrip(),
+                  icon: const Icon(Icons.stop),
+                  label: const Text('Stop'),
+                  backgroundColor: theme.colorScheme.error,
+                  foregroundColor: theme.colorScheme.onError,
+                ),
+              ],
             )
           : FloatingActionButton.extended(
               onPressed: state.loading
@@ -126,10 +159,14 @@ class TripsPage extends ConsumerWidget {
 class _ActiveTripBanner extends StatelessWidget {
   final Trip trip;
   final VoidCallback onOpen;
+  final VoidCallback onPauseResume;
+  final VoidCallback onStop;
 
   const _ActiveTripBanner({
     required this.trip,
     required this.onOpen,
+    required this.onPauseResume,
+    required this.onStop,
   });
 
   @override
@@ -147,7 +184,7 @@ class _ActiveTripBanner extends StatelessWidget {
                 width: 10,
                 height: 10,
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.primary,
+                  color: trip.isPaused ? Colors.amber : theme.colorScheme.primary,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -157,7 +194,7 @@ class _ActiveTripBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Tracking · ${trip.title}',
+                      trip.isPaused ? 'Paused · ${trip.title}' : 'Tracking · ${trip.title}',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -171,6 +208,16 @@ class _ActiveTripBanner extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: trip.isPaused ? 'Resume' : 'Pause',
+                onPressed: onPauseResume,
+                icon: Icon(trip.isPaused ? Icons.play_arrow : Icons.pause),
+              ),
+              IconButton(
+                tooltip: 'Stop trip',
+                onPressed: onStop,
+                icon: Icon(Icons.stop, color: theme.colorScheme.error),
               ),
             ],
           ),
@@ -231,14 +278,15 @@ class _TripCard extends StatelessWidget {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color:
-                              theme.colorScheme.primary.withValues(alpha: 0.12),
+                          color: trip.isPaused
+                              ? Colors.amber.withValues(alpha: 0.2)
+                              : theme.colorScheme.primary.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'LIVE',
+                          trip.isPaused ? 'PAUSED' : 'LIVE',
                           style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
+                            color: trip.isPaused ? Colors.amber.shade800 : theme.colorScheme.primary,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/deferred_hive_page.dart';
 import '../../features/today/today_page.dart';
 import '../../features/habits/habits_page.dart';
 import '../../features/focus/focus_page.dart';
 import '../../features/notes/notes_page.dart';
 import '../../features/vault/vault_page.dart';
 import '../../features/trips/trips_page.dart';
+import '../../features/trips/widgets/trip_detail_page.dart';
 import '../../features/settings/settings_page.dart';
 import '../../features/carts/carts_page.dart';
 import '../../features/reminders/reminders_page.dart';
@@ -46,15 +48,24 @@ class AppRouter {
       case AppRoutes.notes:
         return _buildRoute(const NotesPage(), settings);
       case AppRoutes.vault:
-        return _buildRoute(const VaultPage(), settings);
+        return _buildRoute(
+          const DeferredHivePage(child: VaultPage()),
+          settings,
+        );
       case AppRoutes.trips:
         return _buildRoute(const TripsPage(), settings);
       case AppRoutes.settings:
         return _buildRoute(const SettingsPage(), settings);
       case AppRoutes.carts:
-        return _buildRoute(const CartsPage(), settings);
+        return _buildRoute(
+          const DeferredHivePage(child: CartsPage()),
+          settings,
+        );
       case AppRoutes.reminders:
-        return _buildRoute(const RemindersPage(), settings);
+        return _buildRoute(
+          const DeferredHivePage(child: RemindersPage()),
+          settings,
+        );
       case AppRoutes.habitDetail:
         final id = (args is Map) ? args['id'] as String? : null;
         return _buildRoute(HabitsPage(initialHabitId: id), settings);
@@ -65,17 +76,31 @@ class AppRouter {
             : _buildRoute(NoteEditorPage(noteId: id), settings);
       case AppRoutes.tripDetail:
         final id = (args is Map) ? args['id'] as String? : null;
-        return _buildRoute(TripsPage(initialTripId: id), settings);
+        return id == null
+            ? _buildRoute(const TripsPage(), settings)
+            : _buildRoute(TripDetailPage(tripId: id), settings);
       case AppRoutes.cartDetail:
         final id = (args is Map) ? args['id'] as String? : null;
         return id == null
-            ? _buildRoute(const CartsPage(), settings)
-            : _buildRoute(CartDetailPage(cartId: id), settings);
+            ? _buildRoute(
+                const DeferredHivePage(child: CartsPage()),
+                settings,
+              )
+            : _buildRoute(
+                DeferredHivePage(child: CartDetailPage(cartId: id)),
+                settings,
+              );
       case AppRoutes.vaultEditor:
         final id = (args is Map) ? args['id'] as String? : null;
         return id == null
-            ? _buildRoute(const VaultPage(), settings)
-            : _buildRoute(VaultEditorPage(noteId: id), settings);
+            ? _buildRoute(
+                const DeferredHivePage(child: VaultPage()),
+                settings,
+              )
+            : _buildRoute(
+                DeferredHivePage(child: VaultEditorPage(noteId: id)),
+                settings,
+              );
       default:
         return _buildRoute(const TodayPage(), settings);
     }

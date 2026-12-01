@@ -68,7 +68,7 @@ class PocketHQWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val views = RemoteViews(context.packageName, R.layout.pocket_hq_widget)
-            views.setTextViewText(R.id.section_title, "Notes")
+            views.setTextViewText(R.id.section_title, "Pocket - Notes")
             views.setOnClickPendingIntent(
                 R.id.widget_root,
                 pendingBroadcast(context, ACTION_OPEN_APP, EXTRA_ROUTE to "/notes")

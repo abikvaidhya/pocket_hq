@@ -2,6 +2,7 @@ import 'package:hive/hive.dart';
 
 import '../models/habit.dart';
 import '../models/note.dart';
+import '../models/reminder.dart';
 import '../models/shopping_cart.dart';
 import '../models/trip.dart';
 import '../models/vault_note.dart';
@@ -27,5 +28,8 @@ Future<void> registerHiveAdapters() async {
   }
   if (!Hive.isAdapterRegistered(4)) {
     Hive.registerAdapter(TripAdapter());
+  }
+  if (!Hive.isAdapterRegistered(7)) {
+    Hive.registerAdapter(ReminderAdapter());
   }
 }

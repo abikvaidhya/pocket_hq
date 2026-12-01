@@ -1,11 +1,32 @@
+import 'dart:ui';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+@pragma('vm:entry-point')
+void backgroundNotificationResponseHandler(NotificationResponse response) {
+  if (response.actionId == 'trip_pause_resume') {
+    NotificationService.onTripPauseResume?.call();
+  } else if (response.actionId == 'trip_stop') {
+    NotificationService.onTripStop?.call();
+  } else if (response.actionId?.startsWith('habit_done_') ?? false) {
+    final habitId = response.actionId!.replaceFirst('habit_done_', '');
+    NotificationService.onHabitDone?.call(habitId);
+  } else if (response.actionId?.startsWith('reminder_done_') ?? false) {
+    final reminderId = response.actionId!.replaceFirst('reminder_done_', '');
+    NotificationService.onReminderDone?.call(reminderId);
+  }
+}
+
 class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
+
+  static VoidCallback? onTripPauseResume;
+  static VoidCallback? onTripStop;
+  static Future<void> Function(String habitId)? onHabitDone;
+  static Future<void> Function(String reminderId)? onReminderDone;
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -28,7 +49,14 @@ class NotificationService {
     await _plugin.initialize(
       const InitializationSettings(android: android, iOS: ios),
       onDidReceiveNotificationResponse: _onTap,
+      onDidReceiveBackgroundNotificationResponse: backgroundNotificationResponseHandler,
     );
+
+    final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+    final response = launchDetails?.notificationResponse;
+    if (launchDetails?.didNotificationLaunchApp == true && response != null) {
+      _onTap(response);
+    }
 
     // Android 13+ notification permission
     await _plugin
@@ -38,7 +66,17 @@ class NotificationService {
   }
 
   void _onTap(NotificationResponse response) {
-    // Handle deep links later (habit, note, vault…)
+    if (response.actionId == 'trip_pause_resume') {
+      onTripPauseResume?.call();
+    } else if (response.actionId == 'trip_stop') {
+      onTripStop?.call();
+    } else if (response.actionId?.startsWith('habit_done_') ?? false) {
+      final habitId = response.actionId!.replaceFirst('habit_done_', '');
+      onHabitDone?.call(habitId);
+    } else if (response.actionId?.startsWith('reminder_done_') ?? false) {
+      final reminderId = response.actionId!.replaceFirst('reminder_done_', '');
+      onReminderDone?.call(reminderId);
+    }
   }
 
   Future<void> showInstant({
@@ -65,6 +103,44 @@ class NotificationService {
     );
   }
 
+  Future<void> showPersistentTrip({
+    required int id,
+    required String title,
+    required String body,
+    required bool isPaused,
+  }) async {
+    await init();
+    final androidDetails = AndroidNotificationDetails(
+      'pocket_hq_trips',
+      'Trip Tracking',
+      channelDescription: 'Persistent notification for ongoing trips',
+      importance: Importance.low,
+      priority: Priority.low,
+      ongoing: true,
+      autoCancel: false,
+      actions: [
+        AndroidNotificationAction(
+          'trip_pause_resume',
+          isPaused ? 'Resume' : 'Pause',
+          showsUserInterface: true,
+        ),
+        const AndroidNotificationAction(
+          'trip_stop',
+          'Stop',
+          showsUserInterface: true,
+        ),
+      ],
+    );
+
+    await _plugin.show(
+      id,
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
+      payload: 'trip_active',
+    );
+  }
+
   Future<void> scheduleDaily({
     required int id,
     required String title,
@@ -72,6 +148,7 @@ class NotificationService {
     required int hour,
     required int minute,
     String? payload,
+    bool startTomorrow = false,
   }) async {
     await init();
     await _plugin
@@ -83,16 +160,26 @@ class NotificationService {
     final now = tz.TZDateTime.now(tz.local);
     var scheduled =
         tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
-    if (scheduled.isBefore(now)) {
+    if (startTomorrow) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    } else if (scheduled.isBefore(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
 
-    const androidDetails = AndroidNotificationDetails(
+    final habitId = payload?.replaceFirst('habit:', '') ?? '';
+    final androidDetails = AndroidNotificationDetails(
       'pocket_hq_habits',
       'Habit reminders',
       channelDescription: 'Daily reminders for your habits',
       importance: Importance.high,
       priority: Priority.high,
+      actions: [
+        AndroidNotificationAction(
+          'habit_done_$habitId',
+          'Mark Done',
+          showsUserInterface: false,
+        ),
+      ],
     );
 
     await _plugin.zonedSchedule(
@@ -100,7 +187,7 @@ class NotificationService {
       title,
       body,
       scheduled,
-      const NotificationDetails(android: androidDetails),
+      NotificationDetails(android: androidDetails),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
@@ -123,7 +210,8 @@ class NotificationService {
       return;
     }
 
-    const androidDetails = AndroidNotificationDetails(
+    final reminderId = payload?.replaceFirst('reminder:', '') ?? '';
+    final androidDetails = AndroidNotificationDetails(
       'pocket_hq_reminders',
       'Reminders',
       channelDescription: 'Timers, alarms, and one-shot reminders',
@@ -131,6 +219,13 @@ class NotificationService {
       priority: Priority.max,
       playSound: true,
       enableVibration: true,
+      actions: [
+        AndroidNotificationAction(
+          'reminder_done_$reminderId',
+          'Complete',
+          showsUserInterface: false,
+        ),
+      ],
     );
 
     await _plugin.zonedSchedule(
@@ -138,7 +233,7 @@ class NotificationService {
       title,
       body,
       scheduled,
-      const NotificationDetails(android: androidDetails),
+      NotificationDetails(android: androidDetails),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,

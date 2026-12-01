@@ -39,11 +39,11 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    // Rebuild when trips change
     ref.watch(tripsProvider);
     final trip = _trip;
     final theme = Theme.of(context);
     final dateFmt = DateFormat('EEE, MMM d · HH:mm');
+    final timeFmt = DateFormat('HH:mm:ss');
 
     if (trip == null) {
       return Scaffold(
@@ -54,9 +54,19 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(trip.isActive ? 'Live trip' : 'Trip details'),
+        title: Text(trip.isActive ? (trip.isPaused ? 'Paused trip' : 'Live trip') : 'Trip details'),
         actions: [
-          if (trip.isActive)
+          if (trip.isActive) ...[
+            TextButton(
+              onPressed: () {
+                if (trip.isPaused) {
+                  ref.read(tripsProvider.notifier).resumeTrip();
+                } else {
+                  ref.read(tripsProvider.notifier).pauseTrip();
+                }
+              },
+              child: Text(trip.isPaused ? 'Resume' : 'Pause'),
+            ),
             TextButton(
               onPressed: () => ref.read(tripsProvider.notifier).stopTrip(),
               child: Text(
@@ -64,6 +74,7 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
+          ],
         ],
       ),
       body: ListView(
@@ -105,13 +116,13 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                         label: 'Distance',
                         value: trip.formattedDistance,
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       _Stat(
                         icon: Iconsax.clock,
-                        label: 'Duration',
+                        label: 'Active Time',
                         value: trip.formattedDuration,
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       _Stat(
                         icon: Iconsax.location,
                         label: 'Points',
@@ -125,7 +136,7 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Route',
+            'Route Overview',
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
             ),
@@ -139,7 +150,7 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                 children: [
                   _AddressRow(
                     icon: Iconsax.flag,
-                    label: 'Start',
+                    label: 'Start Point',
                     value: trip.startAddress ??
                         (trip.route.isNotEmpty
                             ? '${trip.route.first.lat.toStringAsFixed(5)}, ${trip.route.first.lng.toStringAsFixed(5)}'
@@ -156,23 +167,68 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                   ),
                   _AddressRow(
                     icon: Iconsax.location,
-                    label: trip.isActive ? 'Current' : 'End',
+                    label: trip.isActive ? (trip.isPaused ? 'Paused Location' : 'Current Location') : 'Destination',
                     value: trip.endAddress ??
                         (trip.route.isNotEmpty
                             ? '${trip.route.last.lat.toStringAsFixed(5)}, ${trip.route.last.lng.toStringAsFixed(5)}'
                             : '—'),
                     time: trip.endedAt != null
                         ? dateFmt.format(trip.endedAt!)
-                        : (trip.isActive ? 'Live' : '—'),
+                        : (trip.isActive ? (trip.isPaused ? 'Paused' : 'Live') : '—'),
                   ),
                 ],
               ),
             ),
           ),
-          if (trip.route.length > 2) ...[
+          if (trip.pauseTimestamps.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text(
-              'Track points',
+              'Pauses & Resumes Log',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Card(
+              child: ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: (trip.pauseTimestamps.length / 2).ceil(),
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, i) {
+                  final pauseIdx = i * 2;
+                  final resumeIdx = pauseIdx + 1;
+                  final pauseTime = trip.pauseTimestamps[pauseIdx];
+                  final hasResume = resumeIdx < trip.pauseTimestamps.length;
+                  final resumeTime = hasResume ? trip.pauseTimestamps[resumeIdx] : null;
+                  final pauseDuration = resumeTime != null
+                      ? resumeTime.difference(pauseTime)
+                      : DateTime.now().difference(pauseTime);
+
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(Iconsax.pause_circle, color: Colors.amber.shade700),
+                    title: Text(
+                      'Paused at ${timeFmt.format(pauseTime)}',
+                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      hasResume
+                          ? 'Resumed at ${timeFmt.format(resumeTime!)} (Paused for ${pauseDuration.inMinutes}m ${pauseDuration.inSeconds.remainder(60)}s)'
+                          : 'Currently paused (${pauseDuration.inMinutes}m elapsed)',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+          if (trip.route.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Track Points & Destination Changes',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -186,6 +242,15 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                 separatorBuilder: (_, __) => const Divider(height: 1),
                 itemBuilder: (context, i) {
                   final p = trip.route[i];
+                  String timeGapText = '';
+                  if (i > 0) {
+                    final prevP = trip.route[i - 1];
+                    final diff = p.timestamp.difference(prevP.timestamp);
+                    timeGapText = '+${diff.inSeconds}s from previous point';
+                  } else {
+                    timeGapText = 'Trip start point';
+                  }
+
                   return ListTile(
                     dense: true,
                     leading: CircleAvatar(
@@ -205,10 +270,17 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                       '${p.lat.toStringAsFixed(5)}, ${p.lng.toStringAsFixed(5)}',
                       style: theme.textTheme.bodySmall,
                     ),
-                    trailing: Text(
-                      DateFormat('HH:mm:ss').format(p.timestamp),
+                    subtitle: Text(
+                      timeGapText,
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    trailing: Text(
+                      timeFmt.format(p.timestamp),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   );

@@ -66,7 +66,7 @@ class _CartDetailPageState extends ConsumerState<CartDetailPage> {
               PopupMenuItem(
                 value: _CartAction.clearChecked,
                 enabled: cart!.checkedCount > 0,
-                child: const Text('Clear checked items'),
+                child: const Text('Clear'),
               ),
             ],
           ),

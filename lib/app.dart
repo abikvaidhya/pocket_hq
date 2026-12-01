@@ -8,12 +8,14 @@ import 'dart:async';
 import 'core/constants/hive_boxes.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'data/local/hive_startup.dart';
 import 'providers/settings_provider.dart';
 import 'services/native_bridge.dart';
 import 'services/widget_digest_bootstrap.dart';
 import 'services/notification_service.dart';
 import 'providers/focus_provider.dart';
 import 'providers/habits_provider.dart';
+import 'providers/reminders_provider.dart';
 import 'core/widget_sync_bus.dart';
 
 final rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -43,14 +45,20 @@ class _PocketHQAppState extends ConsumerState<PocketHQApp>
 
   void _scheduleNonEssentialStartup() {
     SchedulerBinding.instance.scheduleTask(() async {
-      await Future<void>.delayed(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!mounted) return;
 
+      ref.read(habitsProvider.notifier); // Lazy init habits provider at idle
       unawaited(setAppVersionCode());
       unawaited(NotificationService.instance.init());
-      unawaited(ref.read(habitsProvider.notifier).syncAllReminders());
-      unawaited(syncWidgetAndDigest(ref));
       unawaited(ref.read(focusProvider.notifier).refresh());
+      await openDeferredHiveBoxes();
+      if (!mounted) return;
+      unawaited(ref.read(habitsProvider.notifier).syncAllReminders());
+      unawaited(
+        ref.read(remindersProvider.notifier).completeTriggeredReminders(),
+      );
+      unawaited(syncWidgetAndDigest(ref));
     }, Priority.idle);
   }
 
@@ -72,9 +80,16 @@ class _PocketHQAppState extends ConsumerState<PocketHQApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      syncWidgetAndDigest(ref);
+      unawaited(_refreshAfterResume());
       _handleDeepLink();
     }
+  }
+
+  Future<void> _refreshAfterResume() async {
+    await openDeferredHiveBoxes();
+    if (!mounted) return;
+    await syncWidgetAndDigest(ref);
+    await ref.read(remindersProvider.notifier).completeTriggeredReminders();
   }
 
   Future<void> _handleDeepLink() async {

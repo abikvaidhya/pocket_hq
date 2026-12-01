@@ -9,6 +9,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../core/constants/hive_boxes.dart';
 import '../data/models/trip.dart';
 import '../core/widget_sync_bus.dart';
+import '../services/notification_service.dart';
 
 class TripsState {
   final List<Trip> trips;
@@ -52,7 +53,19 @@ final tripsProvider = StateNotifierProvider<TripsNotifier, TripsState>((ref) {
 });
 
 class TripsNotifier extends StateNotifier<TripsState> {
-  TripsNotifier() : super(const TripsState());
+  TripsNotifier() : super(const TripsState()) {
+    NotificationService.onTripPauseResume = () {
+      if (state.activeTrip?.isPaused == true) {
+        resumeTrip();
+      } else {
+        pauseTrip();
+      }
+    };
+    NotificationService.onTripStop = () {
+      stopTrip();
+    };
+  }
+
   final Geocoding _geocoding = Geocoding();
   StreamSubscription<Position>? _sub;
   Timer? _persistTimer;
@@ -69,6 +82,9 @@ class TripsNotifier extends StateNotifier<TripsState> {
       activeTrip: active,
       tracking: active != null,
     );
+    if (active != null) {
+      _updateNotification();
+    }
   }
 
   Future<bool> _ensurePermission() async {
@@ -132,6 +148,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
         startedAt: DateTime.now(),
         startAddress: address,
         isActive: true,
+        isPaused: false,
         route: [
           TripPoint(
             lat: pos.latitude,
@@ -151,6 +168,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
         loading: false,
         lastPosition: pos,
       );
+      _updateNotification();
       _listen();
     } catch (e) {
       state = state.copyWith(
@@ -160,12 +178,64 @@ class TripsNotifier extends StateNotifier<TripsState> {
     }
   }
 
+  Future<void> pauseTrip() async {
+    final trip = state.activeTrip;
+    if (trip == null || trip.isPaused) return;
+
+    trip.isPaused = true;
+    trip.pauseTimestamps.add(DateTime.now());
+    await trip.save();
+    _sub?.pause();
+    state = state.copyWith(activeTrip: trip);
+    _updateNotification();
+  }
+
+  Future<void> resumeTrip() async {
+    final trip = state.activeTrip;
+    if (trip == null || !trip.isPaused) return;
+
+    trip.isPaused = false;
+    trip.pauseTimestamps.add(DateTime.now());
+    await trip.save();
+    if (_sub?.isPaused == true) {
+      _sub?.resume();
+    } else {
+      _listen();
+    }
+    state = state.copyWith(activeTrip: trip);
+    _updateNotification();
+  }
+
+  Future<void> _updateNotification() async {
+    final trip = state.activeTrip;
+    if (trip == null) {
+      await NotificationService.instance.cancel(999999);
+      return;
+    }
+
+    final loc = trip.endAddress ?? trip.startAddress ?? 'Tracking route';
+    // Shorten / ellipsis if long
+    final shortLoc = loc.length > 35 ? '${loc.substring(0, 32)}…' : loc;
+    final status = trip.isPaused ? 'Paused' : 'Moving / Active';
+    final body = '$status · ${trip.formattedDistance} · ${trip.formattedDuration}\nLocation: $shortLoc';
+
+    await NotificationService.instance.showPersistentTrip(
+      id: 999999,
+      title: trip.title,
+      body: body,
+      isPaused: trip.isPaused,
+    );
+  }
+
   void _listen() {
     _sub?.cancel();
     _persistTimer?.cancel();
     _persistTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       final trip = _pendingPersistTrip;
-      if (trip != null) unawaited(trip.save());
+      if (trip != null && !trip.isPaused) {
+        unawaited(trip.save());
+        _updateNotification();
+      }
     });
     _sub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
@@ -174,7 +244,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
       ),
     ).listen((pos) async {
       final trip = state.activeTrip;
-      if (trip == null || !trip.isActive) return;
+      if (trip == null || !trip.isActive || trip.isPaused) return;
 
       final last = trip.route.isNotEmpty ? trip.route.last : null;
       if (last != null) {
@@ -184,7 +254,6 @@ class TripsNotifier extends StateNotifier<TripsState> {
           pos.latitude,
           pos.longitude,
         );
-        // Ignore GPS noise
         if (d < 3) return;
         trip.distanceMeters += d;
       }
@@ -202,6 +271,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
         activeTrip: trip,
         lastPosition: pos,
       );
+      _updateNotification();
     }, onError: (e) {
       state = state.copyWith(error: e.toString());
     });
@@ -212,6 +282,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
     _sub = null;
     _persistTimer?.cancel();
     _persistTimer = null;
+    await NotificationService.instance.cancel(999999);
 
     final trip = state.activeTrip;
     if (trip == null) {
@@ -220,6 +291,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
     }
 
     trip.isActive = false;
+    trip.isPaused = false;
     trip.endedAt = DateTime.now();
 
     if (trip.route.isNotEmpty) {
@@ -275,6 +347,8 @@ class TripsNotifier extends StateNotifier<TripsState> {
   void dispose() {
     _sub?.cancel();
     _persistTimer?.cancel();
+    NotificationService.onTripPauseResume = null;
+    NotificationService.onTripStop = null;
     final pending = _pendingPersistTrip;
     if (pending != null) unawaited(pending.save());
     super.dispose();

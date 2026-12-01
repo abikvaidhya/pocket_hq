@@ -62,13 +62,15 @@ class TripAdapter extends TypeAdapter<Trip> {
       endAddress: fields[6] as String?,
       route: (fields[7] as List?)?.cast<TripPoint>() ?? [],
       isActive: fields[8] as bool? ?? false,
+      isPaused: fields[9] as bool? ?? false,
+      pauseTimestamps: (fields[10] as List?)?.cast<DateTime>() ?? [],
     );
   }
 
   @override
   void write(BinaryWriter writer, Trip obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(11)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -86,7 +88,11 @@ class TripAdapter extends TypeAdapter<Trip> {
       ..writeByte(7)
       ..write(obj.route)
       ..writeByte(8)
-      ..write(obj.isActive);
+      ..write(obj.isActive)
+      ..writeByte(9)
+      ..write(obj.isPaused)
+      ..writeByte(10)
+      ..write(obj.pauseTimestamps);
   }
 
   @override

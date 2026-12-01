@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -20,8 +22,14 @@ final activeRemindersProvider = Provider<List<Reminder>>((ref) {
 
 class RemindersNotifier extends StateNotifier<List<Reminder>> {
   RemindersNotifier() : super([]) {
+    NotificationService.onReminderDone = (reminderId) async {
+      await complete(reminderId);
+    };
     _load();
   }
+
+  Timer? _triggerTimer;
+  bool _checkingTriggered = false;
 
   Box<Reminder> get _box => Hive.box<Reminder>(HiveBoxes.reminders);
 
@@ -29,6 +37,43 @@ class RemindersNotifier extends StateNotifier<List<Reminder>> {
     final list = _box.values.toList()
       ..sort((a, b) => a.triggerAt.compareTo(b.triggerAt));
     state = list;
+    _scheduleTriggerCheck();
+  }
+
+  void _scheduleTriggerCheck() {
+    _triggerTimer?.cancel();
+    final now = DateTime.now();
+    final nextTrigger = state
+        .where((reminder) => !reminder.completed)
+        .map((reminder) => reminder.triggerAt)
+        .fold<DateTime?>(null, (next, triggerAt) {
+      if (next == null || triggerAt.isBefore(next)) return triggerAt;
+      return next;
+    });
+
+    if (nextTrigger == null) return;
+    final delay = nextTrigger.difference(now);
+    _triggerTimer = Timer(
+      delay.isNegative ? Duration.zero : delay,
+      () => unawaited(completeTriggeredReminders()),
+    );
+  }
+
+  Future<void> completeTriggeredReminders() async {
+    if (_checkingTriggered) return;
+    _checkingTriggered = true;
+    try {
+      final now = DateTime.now();
+      for (final reminder in _box.values) {
+        if (!reminder.completed && !reminder.triggerAt.isAfter(now)) {
+          reminder.completed = true;
+          await reminder.save();
+        }
+      }
+    } finally {
+      _checkingTriggered = false;
+      _load();
+    }
   }
 
   /// Parse text and schedule. Returns the saved reminder.
@@ -101,5 +146,27 @@ class RemindersNotifier extends StateNotifier<List<Reminder>> {
     }
     await _box.delete(id);
     _load();
+  }
+
+  Future<void> clearCompleted() async {
+    final now = DateTime.now();
+    final completed = _box.values
+        .where(
+          (reminder) =>
+              reminder.completed || !reminder.triggerAt.isAfter(now),
+        )
+        .toList();
+    for (final reminder in completed) {
+      await NotificationService.instance.cancel(reminder.notificationId);
+    }
+    await _box.deleteAll(completed.map((reminder) => reminder.id));
+    _load();
+  }
+
+  @override
+  void dispose() {
+    NotificationService.onReminderDone = null;
+    _triggerTimer?.cancel();
+    super.dispose();
   }
 }
