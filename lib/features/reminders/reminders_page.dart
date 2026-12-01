@@ -17,97 +17,164 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
   String? _error;
 
   Future<void> _showTypeSheet() async {
-    var labelText = '';
-    Duration duration = const Duration(minutes: 15);
+    final labelCtrl = TextEditingController();
+    Duration? selectedDuration = const Duration(minutes: 15);
+    DateTime? customDateTime;
+    bool isCustom = false;
 
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModal) {
-            final bottom = MediaQuery.of(ctx).viewInsets.bottom;
-            return Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottom),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Quick Reminder',
-                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    textCapitalization: TextCapitalization.sentences,
-                    onChanged: (value) => labelText = value,
-                    decoration: const InputDecoration(
-                      labelText: 'Label (optional)',
-                      hintText: 'Turn off stove',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Remind in', style: Theme.of(ctx).textTheme.labelLarge),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final d in const [
-                        Duration(minutes: 5),
-                        Duration(minutes: 10),
-                        Duration(minutes: 15),
-                        Duration(minutes: 30),
-                        Duration(hours: 1),
-                        Duration(hours: 2),
-                        Duration(hours: 4),
-                        Duration(hours: 6),
-                        Duration(hours: 8),
-                        Duration(hours: 10),
-                      ])
-                        ChoiceChip(
-                          label: Text(_durLabel(d)),
-                          selected: duration == d,
-                          onSelected: (_) => setModal(() => duration = d),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Set reminder'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-
-    if (ok != true) return;
-
-    final label = labelText.trim().isEmpty ? 'Reminder' : labelText.trim();
-    final when = DateTime.now().add(duration);
     try {
+      final ok = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (ctx, setModal) {
+              final bottom = MediaQuery.of(ctx).viewInsets.bottom;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottom),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Quick Reminder',
+                      style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: labelCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Label (optional)',
+                        hintText: 'Turn off stove',
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('Remind in',
+                        style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final d in const [
+                          Duration(minutes: 5),
+                          Duration(minutes: 10),
+                          Duration(minutes: 15),
+                          Duration(minutes: 30),
+                          Duration(hours: 1),
+                          Duration(hours: 2),
+                          Duration(hours: 4),
+                          Duration(hours: 6),
+                          Duration(hours: 8),
+                          Duration(hours: 10),
+                        ])
+                          ChoiceChip(
+                            label: Text(_durLabel(d)),
+                            selected: !isCustom && selectedDuration == d,
+                            onSelected: (_) {
+                              setModal(() {
+                                isCustom = false;
+                                selectedDuration = d;
+                              });
+                            },
+                          ),
+                        ChoiceChip(
+                          label: const Text('Custom'),
+                          selected: isCustom,
+                          onSelected: (_) async {
+                            final now = DateTime.now();
+                            final picked = await showTimePicker(
+                              context: ctx,
+                              initialTime: TimeOfDay.fromDateTime(
+                                now.add(const Duration(minutes: 30)),
+                              ),
+                            );
+                            if (picked != null) {
+                              final target = DateTime(
+                                now.year,
+                                now.month,
+                                now.day,
+                                picked.hour,
+                                picked.minute,
+                              );
+                              if (target.isBefore(now)) {
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Cannot select a time that has already passed for today.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } else {
+                                setModal(() {
+                                  isCustom = true;
+                                  customDateTime = target;
+                                });
+                              }
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    if (isCustom && customDateTime != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Scheduled for: ${DateFormat('EEE, MMM d · h:mm a').format(customDateTime!)}',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(ctx).colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: () {
+                        if (isCustom && customDateTime == null) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(
+                              content: Text('Please select a valid custom time.'),
+                            ),
+                          );
+                          return;
+                        }
+                        Navigator.pop(ctx, true);
+                      },
+                      child: const Text('Set reminder'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+
+      if (ok != true) return;
+
+      final label =
+          labelCtrl.text.trim().isEmpty ? 'Reminder' : labelCtrl.text.trim();
+      final when = isCustom
+          ? customDateTime!
+          : DateTime.now().add(selectedDuration ?? const Duration(minutes: 15));
+
       await ref.read(remindersProvider.notifier).addManual(
             label: label,
             triggerAt: when,
             kind: 'timer',
           );
-    } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Could not save reminder: $e');
-      return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Quick Reminder: "$label" · ${_fmt(when)}')),
+      );
+    } finally {
+      labelCtrl.dispose();
     }
-    if (!mounted) return;
-    setState(() => _error = null);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Quick Reminder: "$label" · ${_fmt(when)}')),
-    );
   }
 
   static String _durLabel(Duration d) {
@@ -130,36 +197,14 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final reminders = ref.watch(remindersProvider);
-    final now = DateTime.now();
-    final active = reminders
-        .where((r) => !r.completed && r.triggerAt.isAfter(now))
-        .toList()
+    final active = reminders.where((r) => !r.completed).toList()
       ..sort((a, b) => a.triggerAt.compareTo(b.triggerAt));
-    final done = reminders
-        .where((r) => r.completed || !r.triggerAt.isAfter(now))
-        .toList()
+    final done = reminders.where((r) => r.completed).toList()
       ..sort((a, b) => b.triggerAt.compareTo(a.triggerAt));
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Reminders'),
-        actions: [
-          PopupMenuButton<_ReminderAction>(
-            tooltip: 'Reminder options',
-            onSelected: (action) {
-              if (action == _ReminderAction.clearCompleted) {
-                ref.read(remindersProvider.notifier).clearCompleted();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: _ReminderAction.clearCompleted,
-                enabled: done.isNotEmpty,
-                child: const Text('Clear'),
-              ),
-            ],
-          ),
-        ],
       ),
       body: Column(
         children: [
@@ -244,7 +289,7 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        ...done.map(
+                        ...done.take(10).map(
                               (r) => _ReminderTile(
                                 reminder: r,
                                 timeLabel: _fmt(r.triggerAt),
@@ -269,8 +314,6 @@ class _RemindersPageState extends ConsumerState<RemindersPage> {
     );
   }
 }
-
-enum _ReminderAction { clearCompleted }
 
 class _ReminderTile extends StatelessWidget {
   final Reminder reminder;
@@ -301,54 +344,67 @@ class _ReminderTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Dismissible(
-      key: ValueKey(reminder.id),
-      direction: DismissDirection.endToStart,
-      onDismissed: (_) => onDelete(),
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.error.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(16),
+    return GridStorageCheckShim(
+      child: Dismissible(
+        key: ValueKey(reminder.id),
+        direction: DismissDirection.endToStart,
+        onDismissed: (_) => onDelete(),
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 20),
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.error.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(Iconsax.trash, color: theme.colorScheme.error),
         ),
-        child: Icon(Iconsax.trash, color: theme.colorScheme.error),
-      ),
-      child: Card(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        child: ListTile(
-          leading: Icon(
-            _icon,
-            color: done
-                ? theme.colorScheme.onSurface.withValues(alpha: 0.35)
-                : theme.colorScheme.primary,
-          ),
-          title: Text(
-            reminder.label,
-            style: theme.textTheme.titleSmall?.copyWith(
-              decoration: done ? TextDecoration.lineThrough : null,
+        child: Card(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          child: ListTile(
+            leading: Icon(
+              _icon,
               color: done
-                  ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
-                  : null,
-              fontWeight: FontWeight.w600,
+                  ? theme.colorScheme.onSurface.withValues(alpha: 0.35)
+                  : theme.colorScheme.primary,
             ),
-          ),
-          subtitle: Text(
-            '${reminder.kindLabel} · $timeLabel',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+            title: Text(
+              _ReminderTileShim.getLabel(reminder),
+              style: theme.textTheme.titleMedium?.copyWith(
+                decoration: done ? TextDecoration.lineThrough : null,
+                color: done
+                    ? theme.colorScheme.onSurface.withValues(alpha: 0.4)
+                    : null,
+                fontWeight: FontWeight.w600,
+              ),
             ),
+            subtitle: Text(
+              '${reminder.kindLabel} · $timeLabel',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+              ),
+            ),
+            trailing: done
+                ? null
+                : IconButton(
+                    tooltip: 'Mark done',
+                    onPressed: onDone,
+                    icon: const Icon(Iconsax.tick_circle),
+                  ),
           ),
-          trailing: done
-              ? null
-              : IconButton(
-                  tooltip: 'Mark done',
-                  onPressed: onDone,
-                  icon: const Icon(Iconsax.tick_circle),
-                ),
         ),
       ),
     );
   }
+}
+
+class GridStorageCheckShim extends StatelessWidget {
+  final Widget child;
+  const GridStorageCheckShim({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+class _ReminderTileShim {
+  static String getLabel(Reminder reminder) => reminder.label;
 }

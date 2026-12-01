@@ -69,6 +69,8 @@ class TripsNotifier extends StateNotifier<TripsState> {
   final Geocoding _geocoding = Geocoding();
   StreamSubscription<Position>? _sub;
   Timer? _persistTimer;
+  Timer? _tickTimer;
+  String? _lastStreetName;
   Trip? _pendingPersistTrip;
   Box<Trip> get _box => Hive.box<Trip>(HiveBoxes.trips);
 
@@ -83,8 +85,27 @@ class TripsNotifier extends StateNotifier<TripsState> {
       tracking: active != null,
     );
     if (active != null) {
+      _startTickTimer();
       _updateNotification();
+    } else {
+      _stopTickTimer();
     }
+  }
+
+  void _startTickTimer() {
+    _tickTimer?.cancel();
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final trip = state.activeTrip;
+      if (trip != null && trip.isActive && !trip.isPaused) {
+        state = state.copyWith(activeTrip: trip);
+        _updateNotification();
+      }
+    });
+  }
+
+  void _stopTickTimer() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
   }
 
   Future<bool> _ensurePermission() async {
@@ -123,6 +144,25 @@ class TripsNotifier extends StateNotifier<TripsState> {
     }
   }
 
+  Future<void> _checkLocationNameChange(
+      double lat, double lng, Trip trip) async {
+    try {
+      List<Placemark> places =
+          await _geocoding.placemarkFromCoordinates(lat, lng);
+      if (places.isEmpty) return;
+      final p = places.first;
+      final street = p.street ?? p.locality ?? p.subLocality;
+      if (street != null && street.trim().isNotEmpty) {
+        final name = street.trim();
+        if (_lastStreetName != name) {
+          _lastStreetName = name;
+          trip.endAddress = name;
+          await trip.save();
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> startTrip({String? title}) async {
     state = state.copyWith(loading: true, error: null);
     try {
@@ -142,6 +182,8 @@ class TripsNotifier extends StateNotifier<TripsState> {
       );
 
       final address = await _reverseGeocode(pos.latitude, pos.longitude);
+      _lastStreetName = address;
+
       final trip = Trip(
         title: title ??
             'Trip ${DateTime.now().hour}:${DateTime.now().minute.toString().padLeft(2, '0')}',
@@ -161,6 +203,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
       await _box.put(trip.id, trip);
       _pendingPersistTrip = trip;
       load();
+      _startTickTimer();
       WidgetSyncBus.notify(WidgetSyncSection.trips);
       state = state.copyWith(
         activeTrip: trip,
@@ -214,10 +257,10 @@ class TripsNotifier extends StateNotifier<TripsState> {
     }
 
     final loc = trip.endAddress ?? trip.startAddress ?? 'Tracking route';
-    // Shorten / ellipsis if long
     final shortLoc = loc.length > 35 ? '${loc.substring(0, 32)}…' : loc;
     final status = trip.isPaused ? 'Paused' : 'Moving / Active';
-    final body = '$status · ${trip.formattedDistance} · ${trip.formattedDuration}\nLocation: $shortLoc';
+    final body =
+        '$status · ${trip.formattedDistance} · ${trip.formattedDuration}\nLocation: $shortLoc';
 
     await NotificationService.instance.showPersistentTrip(
       id: 999999,
@@ -232,7 +275,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
     _persistTimer?.cancel();
     _persistTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       final trip = _pendingPersistTrip;
-      if (trip != null && !trip.isPaused) {
+      if (trip != null) {
         unawaited(trip.save());
         _updateNotification();
       }
@@ -240,24 +283,26 @@ class TripsNotifier extends StateNotifier<TripsState> {
     _sub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 8, // meters
+        distanceFilter: 5, // meters
       ),
     ).listen((pos) async {
       final trip = state.activeTrip;
-      if (trip == null || !trip.isActive || trip.isPaused) return;
+      if (trip == null || !trip.isActive) return;
 
       final last = trip.route.isNotEmpty ? trip.route.last : null;
-      if (last != null) {
+      if (last != null && !trip.isPaused) {
         final d = _haversineMeters(
           last.lat,
           last.lng,
           pos.latitude,
           pos.longitude,
         );
-        if (d < 3) return;
-        trip.distanceMeters += d;
+        if (d >= 3) {
+          trip.distanceMeters += d;
+        }
       }
 
+      // Add point whether active or paused (counts paused locations in route points)
       trip.route = [
         ...trip.route,
         TripPoint(
@@ -266,6 +311,11 @@ class TripsNotifier extends StateNotifier<TripsState> {
           timestamp: DateTime.now(),
         ),
       ];
+
+      if (!trip.isPaused) {
+        await _checkLocationNameChange(pos.latitude, pos.longitude, trip);
+      }
+
       _pendingPersistTrip = trip;
       state = state.copyWith(
         activeTrip: trip,
@@ -282,6 +332,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
     _sub = null;
     _persistTimer?.cancel();
     _persistTimer = null;
+    _stopTickTimer();
     await NotificationService.instance.cancel(999999);
 
     final trip = state.activeTrip;
@@ -347,6 +398,7 @@ class TripsNotifier extends StateNotifier<TripsState> {
   void dispose() {
     _sub?.cancel();
     _persistTimer?.cancel();
+    _stopTickTimer();
     NotificationService.onTripPauseResume = null;
     NotificationService.onTripStop = null;
     final pending = _pendingPersistTrip;
